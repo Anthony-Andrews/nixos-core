@@ -38,21 +38,45 @@
           ddrSettings."channel mask" = 3; # single x32 chip on CH0
         };
       };
+      # Images are named after the commit they were built from, e.g. radxa-cm5-20261030T090353Z-f500f57.img
+      # (ISO 8601 commit time in UTC; "-dirty" when built with uncommitted changes).
+      version =
+        with builtins;
+        "${substring 0 8 self.lastModifiedDate}T${substring 8 6 self.lastModifiedDate}Z-${self.shortRev or self.dirtyShortRev or "unknown"}";
     in
     {
       nixosConfigurations.core = nixpkgs.lib.nixosSystem {
         specialArgs = { inherit crane rkbin; };
-        modules = [ ./configuration.nix ];
+        modules = [
+          ./configuration.nix
+          # The commit this was built from, short like the image names: `nixos-version
+          # --configuration-revision`. With uncommitted changes it's "<commit>-dirty-<hash of the
+          # tree>", so every change makes a different system, and a new generation once deployed.
+          {
+            system.configurationRevision = self.shortRev or (
+              if self ? dirtyShortRev then
+                "${self.dirtyShortRev}-${builtins.substring 0 7 (builtins.hashString "sha256" self.narHash)}"
+              else null
+            );
+          }
+        ];
       };
 
       packages.aarch64-linux = nixpkgs.lib.concatMapAttrs (
         name: computeModule:
         let
-          build = (os.extendModules { modules = [ computeModule ]; }).config.system.build;
+          build =
+            (os.extendModules {
+              modules = [
+                computeModule
+                { image.baseName = "${name}-${version}"; }
+              ];
+            }).config.system.build;
         in
         {
-          "image-${name}" = build.sdImage;
+          "image-${name}" = build.image;
           "loader-${name}" = build.maskromLoader;
+          "uboot-${name}" = build.uboot; # to update U-Boot alone (deploys don't touch it)
         }
       ) computeModulesList;
       # Same outputs on the Mac, so `nix build .#<name>` works there (built on the Linux builder).
