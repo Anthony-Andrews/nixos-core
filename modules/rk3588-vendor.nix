@@ -1,12 +1,12 @@
-# blob-6.1: Rockchip's BSP ("vendor") kernel and the closed drivers boards ship with, to compare
+# blob-6.12: Rockchip's BSP ("vendor") kernel and the closed drivers boards ship with, to compare
 # with the mainline drivers of the mainline-7.3 branch. The GPU runs Arm's kbase driver with
 # libmali (Vulkan 1.3, OpenGL ES, OpenCL), built with its debug options on as Rockchip and Armbian
-# ship it; the `panthor` specialisation boots the same kernel with the mainline driver's backport
-# and Mesa instead (`sudo gpu-driver panthor`, then reboot; a deploy boots kbase again). The
-# backport is panthor 1.5, so Mesa leaves out what needs 1.6 and 1.7 (cached CPU mappings,
-# device-coherent timestamps); `PANVK_DEBUG=no_wb_mmap` on mainline matches the first. The NPU
-# runs Rockchip's RKNPU with their RKNN runtime: the mainline driver (rocket) needs the DRM accel
-# framework from Linux 6.2, so there's no 6.1 version of it.
+# ship it; the `panthor` specialisation boots the same kernel with 6.12's mainline GPU driver and
+# Mesa instead (`sudo gpu-driver panthor`, then reboot; a deploy boots kbase again). That's
+# panthor 1.0, so Mesa leaves out everything that needs 1.1 and later (timestamp queries, group
+# priorities, cached CPU mappings, ...): blob-6.1's 1.5 backport is the closer match to mainline.
+# The NPU runs Rockchip's RKNPU with their RKNN runtime; the mainline driver (rocket) arrived in
+# 6.18, after this kernel.
 {
   config,
   lib,
@@ -95,18 +95,6 @@ in
 
   config = lib.mkMerge [
     {
-      # 6.1 can't mount the /etc overlay (data-only lower layers arrived in 6.5; NixOS wants 6.6),
-      # which perlless and nixos-init build on: /etc is generated the classic way, with perl.
-      system.etc.overlay.enable = false;
-      system.nixos-init.enable = lib.mkForce false;
-      system.forbiddenDependenciesRegexes = lib.mkForce [ ];
-      # The overlay keeps what's written to /etc in /.rw-etc/upper, the SSH host keys and the machine
-      # ID among it: take those, so the board keeps its identity (and deploy-rs its known host key)
-      # across the branches.
-      system.activationScripts.mainlineIdentity = lib.stringAfter [ "etc" ] ''
-        (cd /.rw-etc/upper && cp -a --parents machine-id ssh/ssh_host_* /etc/) 2>/dev/null || true
-      '';
-
       boot.kernelPackages = lib.mkForce (pkgs.linuxPackagesFor kernel);
       boot.initrd.kernelModules = lib.mkForce [ ]; # the eMMC's and the Ethernet's drivers are built in
       # Reboot 10 s after a panic (Armbian's config waits forever): before systemd's watchdog runs,

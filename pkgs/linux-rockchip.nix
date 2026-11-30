@@ -1,6 +1,6 @@
-# Rockchip's BSP ("vendor") kernel as Armbian maintains it for RK35xx boards: the 6.1 rkr7.2 SDK
-# release with Rockchip's own drivers (Arm's kbase GPU driver for libmali, RKNPU) and a backport of
-# the mainline GPU driver, panthor (1.5; mainline 7.3 has 1.9).
+# Rockchip's BSP ("vendor") kernel as Armbian maintains it for RK35xx boards: the 6.12 rkr1.1 SDK
+# release, Rockchip's newest, with their own drivers (Arm's kbase GPU driver for libmali, RKNPU)
+# and 6.12's mainline GPU driver, panthor 1.0 (mainline 7.3 has 1.9).
 {
   lib,
   buildLinux,
@@ -11,20 +11,21 @@
 }@args:
 
 let
-  # Armbian's config for this tree, which builds kbase (MALI_VALHALL), panthor and RKNPU together.
+  # Armbian's config for this tree (their `vendor-next` kernel), which builds kbase (MALI_VALHALL),
+  # panthor and RKNPU together.
   armbianConfig = fetchurl {
-    url = "https://raw.githubusercontent.com/armbian/build/18098ffd5a834bec79e14c7c829b059e851384b3/config/kernel/linux-rk35xx-vendor.config";
-    hash = "sha256-z02wPN6NMMxwM6hsyE3NB/Y8MeXuDZebCZvpQISanN8=";
+    url = "https://raw.githubusercontent.com/armbian/build/18098ffd5a834bec79e14c7c829b059e851384b3/config/kernel/linux-rk35xx-vendor-next.config";
+    hash = "sha256-I/ak2p+qSvHMBwH7GxegkM5aiMs8C7x+ccXkWekoUZw=";
   };
 in
 buildLinux (args // {
-  version = "6.1.172";
-  modDirVersion = "6.1.172";
+  version = "6.12.81";
+  modDirVersion = "6.12.81";
   src = fetchFromGitHub {
     owner = "armbian";
     repo = "linux-rockchip";
-    rev = "a0e08036e6c71576b1039325033245bbd90b370b"; # rk-6.1-rkr7.2, 2026-11-26
-    hash = "sha256-y9s1MDLt5XH0Nu4Q80n3XpPobiXQNsWyNPfIzG/gDKA=";
+    rev = "996d72489207eaf9807bab6cc0d4e205b5fac5b9"; # rk-6.12-rkr1.1, 2026-11-11
+    hash = "sha256-gZnpU5B8rwE+TQNacQZBPS808KjVnTVXidp6c3eo6Y4=";
   };
   # Armbian builds it with Debian trixie's GCC 14, and RKNPU is built with -Werror.
   stdenv = gcc14Stdenv;

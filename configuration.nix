@@ -15,7 +15,7 @@ let
 in {
   imports = [
     ./modules/rk3588-boot.nix
-    ./modules/rk3588-vendor.nix # blob-6.1: the vendor kernel and drivers, over the mainline setup below
+    ./modules/rk3588-vendor.nix # blob-6.12: the vendor kernel and drivers, over the mainline setup below
     # Faster activation: /etc as an overlay image and users from userborn instead of perl scripts.
     # It also fails the build if anything in the system depends on perl.
     "${modulesPath}/profiles/perlless.nix"
