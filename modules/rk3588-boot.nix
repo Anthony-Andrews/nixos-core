@@ -27,15 +27,19 @@ let
     postInstall = "ln -s fw_printenv $out/bin/fw_setenv"; # one program; it acts on its name
     extraMeta.platforms = [ "aarch64-linux" ];
   };
-  # The newest generation number of a system (default: the running one). deploy-rs's profile links
-  # point at a wrapper of symlinks to the system, so this compares what their init resolves to.
+  # The newest generation number of a system (default: the running one); a specialisation counts as
+  # its generation. deploy-rs's profile links point at a wrapper of symlinks to the system, so this
+  # compares what their init resolves to.
   nixosGeneration = pkgs.writeShellApplication {
     name = "nixos-generation";
     runtimeInputs = [ pkgs.coreutils ];
     text = ''
+      shopt -s nullglob
       init=$(readlink -f "''${1:-/run/current-system}/init")
       for l in /nix/var/nix/profiles/system-*-link; do
-        if [ "$(readlink -f "$l/init")" = "$init" ]; then echo "$l"; fi
+        for s in "$l" "$l"/specialisation/*; do
+          if [ "$(readlink -f "$s/init")" = "$init" ]; then echo "$l"; fi
+        done
       done | sort -V | tail -n 1 | tr -dc 0-9
     '';
   };
@@ -160,10 +164,11 @@ in
     boot.loader.generic-extlinux-compatible.enable = true;
     boot.loader.timeout = 0; # no extlinux menu; boot the newest generation straight away
 
-    # Automatic rollback. A deploy makes its generation the boot default as a trial: U-Boot boots it
-    # once, and if that boot isn't confirmed, boots the generation that ran the deploy instead; the
-    # system confirms it once it can still be deployed to (boot-trial). A hang from the initrd on
-    # ends in a watchdog reset, which counts as a boot, and so does any reboot before the confirmation.
+    # Automatic rollback. A deploy (or a switch to a specialisation) makes its system the boot
+    # default as a trial: U-Boot boots it once, and if that boot isn't confirmed, boots the entry
+    # that was running instead; the system confirms it once it can still be deployed to
+    # (boot-trial). A hang from the initrd on ends in a watchdog reset, which counts as a boot, and
+    # so does any reboot before the confirmation.
     environment.systemPackages = [ fwEnv nixosGeneration ];
     environment.etc."fw_env.config".text = ''
       /dev/mmcblk0 ${env.offset} ${env.size}
@@ -183,17 +188,20 @@ in
       serviceConfig.ExecStart = "${pkgs.coreutils}/bin/sleep 60";
     };
     # NixOS's extlinux install, then mark the trial (nothing to mark until U-Boot has saved its
-    # variables once). good_label is the newest boot entry of the generation running now.
+    # variables once). good_label is the boot entry running now, in the newest generation that has
+    # it: the generation's default, or the specialisation of it that runs.
     system.build.installBootLoader = lib.mkForce (lib.getExe (pkgs.writeShellApplication {
       name = "install-extlinux";
       runtimeInputs = [ fwEnv nixosGeneration ];
       text = ''
         ${config.boot.loader.generic-extlinux-compatible.populateCmd} -d /boot -c "$1"
         fw_printenv -n upgrade_available >/dev/null 2>&1 || exit 0
-        gen=$(nixos-generation /run/booted-system)
-        if [ -n "$gen" ]; then
-          printf 'upgrade_available 1\nbootcount 0\ngood_label nixos-%s-default\n' "$gen" | fw_setenv -s -
-        fi
+        gen=$(nixos-generation /run/booted-system) label=default
+        [ -n "$gen" ] || exit 0
+        for s in /nix/var/nix/profiles/system-"$gen"-link/specialisation/*; do
+          if [ "$(readlink -f "$s/init")" = "$(readlink -f /run/booted-system/init)" ]; then label=''${s##*/}; fi
+        done
+        printf 'upgrade_available 1\nbootcount 0\ngood_label nixos-%s-%s\n' "$gen" "$label" | fw_setenv -s -
       '';
     }));
     # Once a trial generation has booted, confirm it if it can still be deployed to: the SoC's
@@ -203,7 +211,7 @@ in
     systemd.services.boot-trial = {
       wantedBy = [ "multi-user.target" ];
       after = [ "multi-user.target" ];
-      path = [ fwEnv config.nix.package ];
+      path = [ fwEnv nixosGeneration config.nix.package ];
       serviceConfig.StandardOutput = "journal+console";
       script = ''
         [ "$(readlink -f /run/booted-system)" = "$(readlink -f /run/current-system)" ] || exit 0
@@ -211,9 +219,17 @@ in
         fail() { echo "boot-trial: $1, rolling back"; exec systemctl reboot; }
         [ -n "$(ls /sys/bus/platform/devices/fe1c0000.ethernet/net 2>/dev/null)" ] || fail "the Ethernet driver didn't load"
         systemctl -q is-active sshd || fail "sshd isn't running"
-        # U-Boot fell back to an older generation: make it the newest, so it stays the default.
-        if [ "$(readlink -f /nix/var/nix/profiles/system/init)" != "$(readlink -f /run/current-system/init)" ]; then
-          nix-env -p /nix/var/nix/profiles/system --set "$(readlink -f /run/current-system)"
+        # U-Boot fell back, to an older generation or between a generation's default and its
+        # specialisation: make what runs the boot default again, and its generation (whole, with
+        # its specialisations) the newest one if it's older.
+        gen=$(nixos-generation)
+        if [ "$gen" != "$(nixos-generation /nix/var/nix/profiles/system)" ]; then
+          system=/run/current-system
+          [ -z "$gen" ] || system=/nix/var/nix/profiles/system-$gen-link
+          nix-env -p /nix/var/nix/profiles/system --set "$(readlink -f $system)"
+        fi
+        default=$(sed -n '/^LABEL nixos-default$/,/^$/s/.* init=\([^ ]*\).*/\1/p' /boot/extlinux/extlinux.conf)
+        if [ "$default" != "$(readlink -f /run/current-system/init)" ]; then
           /run/current-system/bin/switch-to-configuration boot
         fi
         printf 'upgrade_available 0\nbootcount 0\n' | fw_setenv -s -

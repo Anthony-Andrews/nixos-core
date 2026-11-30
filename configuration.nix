@@ -156,21 +156,34 @@ in {
     extraPackages = [ pkgs.mesa.opencl ]; # Rusticl: doubles Mesa's closure to ~2 GiB (clang, libclc)
   };
   environment.variables.RUSTICL_ENABLE = "panfrost";
-  # `sudo gpu-mon`: once a second, the GPU clock devfreq asked for and the rate (and PLL) the clock
-  # controller actually set, devfreq's cap (lowered when throttling, from 85 °C), the GPU's
-  # temperature and whether it's powered. Root for the actual rate: it's only in debugfs.
+  # Full clocks for benchmarking: the GPU, and the NPU where its driver scales it (the vendor
+  # kernel's RKNPU; mainline 7.3's rocket has no devfreq), at their top OPP whenever they're busy;
+  # they still power down when idle. Their drivers' own governors stay low under bursty loads.
+  services.udev.extraRules = ''
+    ACTION=="add", SUBSYSTEM=="devfreq", KERNEL=="fb000000.gpu*|fdab0000.npu", ATTR{governor}="performance"
+  '';
+  # `sudo gpu-mon`: once a second, the GPU's and the NPU's clock as devfreq set it and its cap
+  # (lowered when throttling, from 85 °C), their temperatures and whether the GPU is powered, plus
+  # the GPU clock's real rate: mainline runs the GPU core on the clock controller's clk_gpu (a PLL,
+  # named, divided down), the vendor kernel on TF-A's SCMI clock (a PVTPLL). Root: rates are in debugfs.
   environment.systemPackages = [
     (pkgs.writeShellApplication {
       name = "gpu-mon";
       text = ''
-        d=/sys/class/devfreq/fb000000.gpu c=/sys/kernel/debug/clk
-        t=$(grep -lx gpu-thermal /sys/class/thermal/thermal_zone*/type) t=''${t%/type}
-        mhz() { echo $(($(cat "$1") / 1000000)); }
+        shopt -s nullglob
+        g=$(echo /sys/class/devfreq/fb000000.gpu*) n=/sys/class/devfreq/fdab0000.npu c=/sys/kernel/debug/clk
+        v() { cat "$1" 2>/dev/null || echo -; } # a sysfs or debugfs value, - if there's none
+        mhz() { if [ -e "$1" ]; then echo $(($(cat "$1") / 1000000)); else echo -; fi; }
+        temp() {
+          for z in /sys/class/thermal/thermal_zone*; do
+            if [ "$(cat "$z/type")" = "$1" ]; then t=$(cat "$z/temp"); printf '%d.%d' $((t / 1000)) $((t % 1000 / 100)); fi
+          done
+        }
         while :; do
-          temp=$(cat "$t/temp")
-          printf '%s  req %4s MHz  actual %4s MHz (%s)  cap %4s MHz  %3d.%d °C  %s\n' "$(date +%T)" \
-            "$(mhz "$d/cur_freq")" "$(mhz "$c/clk_gpu/clk_rate")" "$(cat "$c/clk_gpu_src/clk_parent")" \
-            "$(mhz "$d/max_freq")" $((temp / 1000)) $((temp % 1000 / 100)) "$(cat "$d/device/power/runtime_status")"
+          printf '%s  gpu %4s cap %4s MHz (clk_gpu %s %s, scmi %s) %s °C %s  npu %4s cap %4s MHz %s °C\n' "$(date +%T)" \
+            "$(mhz "$g/cur_freq")" "$(mhz "$g/max_freq")" "$(mhz "$c/clk_gpu/clk_rate")" "$(v "$c/clk_gpu_src/clk_parent")" \
+            "$(mhz "$c/scmi_clk_gpu/clk_rate")" "$(temp gpu-thermal)" "$(v "$g/device/power/runtime_status")" \
+            "$(mhz "$n/cur_freq")" "$(mhz "$n/max_freq")" "$(temp npu-thermal)"
           sleep 1
         done
       '';
