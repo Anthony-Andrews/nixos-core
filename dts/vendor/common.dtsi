@@ -1,0 +1,42 @@
+// Shared by every compute module on the vendor kernel. Headless: no display output or HDMI audio
+// (the video codecs and 2D accelerators stay as Rockchip enables them). The console is UART2 at
+// 1.5 Mbaud as on mainline, not Rockchip's FIQ debugger on the same port.
+
+/ {
+	aliases {
+		// As on mainline, so U-Boot gives the Ethernet the same MAC address (ethaddr, not eth1addr).
+		/delete-property/ ethernet1;
+		ethernet0 = &gmac1;
+	};
+	chosen {
+		stdout-path = "serial2:1500000n8"; // for a plain `earlycon`
+	};
+};
+
+&fiq_debugger { status = "disabled"; };
+&uart2 {
+	pinctrl-0 = <&uart2m0_xfer>; // the CM5's debug UART, as the FIQ debugger had it
+	status = "okay";
+};
+&wdt { status = "okay"; }; // systemd's hardware watchdog, which automatic rollback relies on
+
+&display_subsystem { status = "disabled"; };
+&vop { status = "disabled"; };
+&vop_mmu { status = "disabled"; };
+&hdmi0 { status = "disabled"; };
+&hdmi0_sound { status = "disabled"; };
+&hdptxphy0 { status = "disabled"; };
+&i2s5_8ch { status = "disabled"; };
+
+#ifdef GPU_PANTHOR // the `panthor` specialisation: the mainline driver's backport instead of kbase
+&gpu { status = "disabled"; };
+&gpu_panthor {
+	mali-supply = <&vdd_gpu_s0>;
+	status = "okay";
+};
+&soc_thermal { // throttle panthor where Rockchip's map throttles kbase
+	cooling-maps {
+		map3 { cooling-device = <&gpu_panthor THERMAL_NO_LIMIT THERMAL_NO_LIMIT>; };
+	};
+};
+#endif

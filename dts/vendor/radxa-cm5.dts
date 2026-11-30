@@ -1,0 +1,3 @@
+// Radxa CM5 on the common carrier (Radxa's CM5 IO board), on the vendor kernel.
+#include "rockchip/rk3588s-radxa-cm5-io.dts"
+#include "common.dtsi"
